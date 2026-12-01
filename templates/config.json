@@ -1,0 +1,27 @@
+{
+  "spec": ["docs/spec.md"],
+  "rules": ["AGENTS.md"],
+  "verify": {
+    "invariant": "<command that runs invariant tests>",
+    "reference": "<command>",
+    "equivalence": "<command>",
+    "statistical": "<command>",
+    "nversion": "<command>",
+    "policy": "<command>"
+  },
+  "protected": ["eval/**/*", "data/generate*"],
+  "editable": ["src/method/*"],
+  "expected": ["<baseline X is supposed to fail under condition Y; keep it failing>"],
+  "metric": {
+    "score_command": "<command taking a seed/case selection and printing one JSON object with the primary, every constraint name, and per_case (primary per seed/case)>",
+    "tuning_set": "<seeds or data ids used while tuning>",
+    "primary": {"name": "error", "better": "lower"},
+    "constraints": [
+      {"name": "violations", "op": "==", "value": 0},
+      {"name": "failure_rate", "op": "<=", "value": "baseline"},
+      {"name": "worst_case", "op": "<=", "value": "baseline"},
+      {"name": "runtime", "op": "<=", "value": "2*baseline"}
+    ]
+  },
+  "holdout": "<data>/model-team/holdout/<project name>/  (<data> = %LOCALAPPDATA% | $XDG_DATA_HOME | ~/.local/share)"
+}
