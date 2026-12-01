@@ -8,13 +8,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
 sys.path.insert(0, str(HERE.parent / "teamwork-debug" / "scripts"))
+sys.path.insert(0, str(HERE.parent / "teamwork-tbm" / "scripts"))
 import agy_worker, codex_worker, seal, worktree  # noqa: E402
 import partition, check_findings  # noqa: E402
+import usage  # noqa: E402
 import _common  # noqa: E402
 
 FAKE_AGY = str(HERE / "fake_agy.py")
@@ -273,6 +276,56 @@ class CheckFindings(Base):
         self.assertEqual({f["reason"] for f in r["dropped"]}, {"quote_not_found", "file_not_in_section"})
         self.assertEqual(r["missing_coverage"]["neon"], ["main.m"])
         self.assertEqual(r["unparseable_sources"], ["claude"])
+
+
+class Usage(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="mt 사용량 "))
+        d = self.tmp / "sessions" / "2026" / "12" / "02"
+        d.mkdir(parents=True)
+        future = int(datetime.now(timezone.utc).timestamp()) + 2 * 3600 + 30 * 60
+        rl = {"type": "event_msg", "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+              "payload": {"type": "token_count", "rate_limits": {
+                  "primary": {"used_percent": 43.0, "window_minutes": 300, "resets_at": future},
+                  "secondary": {"used_percent": 9.0, "window_minutes": 10080, "resets_at": future + 86400 * 3},
+                  "credits": {"has_credits": False, "unlimited": False, "balance": "0"}, "plan_type": "plus"}}}
+        later = {"type": "event_msg", "timestamp": "2026-12-02T00:00:00Z", "payload": {"type": "agent_message"}}
+        (d / "rollout-a.jsonl").write_text(json.dumps(rl) + "\n" + json.dumps(later) + "\n", encoding="utf-8")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_codex_agy_and_api_keys(self):
+        os.environ["OPENAI_API_KEY"] = "sk-secret-value-123"
+        try:
+            code, out = call(usage.main, "--json", "--codex-home", str(self.tmp),
+                             "--codex-exe", str(HERE / "fake_codex.py"), "--agy-exe", FAKE_AGY)
+        finally:
+            del os.environ["OPENAI_API_KEY"]
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("sk-secret-value-123", out)
+        r = json.loads(out)
+        c = {w["name"]: w for w in r["codex"]["windows"]}
+        self.assertEqual((c["5h"]["left_percent"], c["weekly"]["left_percent"]), (57.0, 91.0))
+        self.assertTrue(c["5h"]["resets"][1].startswith("2h"))
+        self.assertEqual(r["codex"]["plan"], "plus")
+        self.assertNotIn("credits", r["codex"])  # no credits -> not reported
+        g = {x["name"]: x for x in r["agy"]["groups"]}
+        gw = {w["name"]: w for w in g["Gemini Models"]["windows"]}
+        self.assertEqual((gw["5h"]["left_percent"], gw["weekly"]["left_percent"]), (10.0, 91.6))
+        self.assertIsNone(g["Claude and GPT models"]["windows"][0]["resets"])  # epoch 0 = unused
+        self.assertIn("OPENAI_API_KEY", r["api_keys"])
+        code, text = call(usage.main, "--codex-home", str(self.tmp), "--codex-exe", str(HERE / "fake_codex.py"),
+                          "--agy-exe", FAKE_AGY)
+        self.assertIn("5h: 57.0% left", text)
+
+    def test_no_codex_events(self):
+        empty = self.tmp / "empty"
+        (empty / "sessions").mkdir(parents=True)
+        code, out = call(usage.main, "--json", "--codex-home", str(empty), "--codex-exe", str(HERE / "fake_codex.py"),
+                         "--agy-exe", FAKE_AGY)
+        self.assertEqual(code, 0)
+        self.assertIn("refresh-codex", json.loads(out)["codex"]["note"])
 
 
 class Docs(unittest.TestCase):

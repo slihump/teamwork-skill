@@ -5,11 +5,12 @@
 
 # teamwork — Claude Code skills
 
-Three skills:
+Four skills:
 
 - **`/teamwork`** — Claude orchestrates and judges; **Codex CLI** (GPT Sol / Astra) implements and optimises; **Antigravity CLI** (`agy`, Gemini Neon) gives independent read-only reviews and reference implementations. Every "done" is decided by verification commands Claude runs itself. Modes: **review** (cross-model review with rebuttal round), **build** (spec → implementation + blind independent version + verification ladder), **hillclimb** (sealed eval, main + moonshot workers, hold-out check).
 - **`/teamwork-critique`** — read-only. Gemini critiques a `PLAN.md` / `spec.md` blind (fixed table: quote, kind, severity, fix, how to check) and Claude adds its own verdict per row. It changes no files; `/teamwork` never runs it on its own.
 - **`/teamwork-debug`** — read-only bug hunt in an existing project or folder. The code is split into sections; per section Sol, Neon and a fresh Claude sub-agent scan independently (Astra joins on risky sections), a script discards findings whose quoted code is not in the file, a Claude sub-agent reproduces each candidate in a throwaway copy, and the main Claude re-runs every reproduction before calling a bug confirmed. It never edits the project.
+- **`/teamwork-tbm`** — how much is left before starting: 5-hour and weekly limits with reset times for Claude (the app's usage tool), Codex (newest rate-limit event in its local session logs, with its age) and Antigravity (`agy -p /usage`, no model tokens), plus which API key variables are set. No model calls unless you ask to refresh Codex.
 
 Optional shared rules: one `AGENTS.md` that Codex and `agy` read natively and Claude reads via `@AGENTS.md` in `CLAUDE.md` — created only with the user's OK.
 
@@ -21,6 +22,7 @@ macOS / Linux:
 git clone https://github.com/slihump/teamwork-skill ~/.claude/skills/teamwork
 ln -s ~/.claude/skills/teamwork/teamwork-critique ~/.claude/skills/teamwork-critique
 ln -s ~/.claude/skills/teamwork/teamwork-debug ~/.claude/skills/teamwork-debug
+ln -s ~/.claude/skills/teamwork/teamwork-tbm ~/.claude/skills/teamwork-tbm
 ```
 
 Windows (PowerShell):
@@ -29,6 +31,7 @@ Windows (PowerShell):
 git clone https://github.com/slihump/teamwork-skill "$HOME\.claude\skills\teamwork"
 New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-critique" -Target "$HOME\.claude\skills\teamwork\teamwork-critique"
 New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-debug" -Target "$HOME\.claude\skills\teamwork\teamwork-debug"
+New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-tbm" -Target "$HOME\.claude\skills\teamwork\teamwork-tbm"
 ```
 
 Requirements: Python 3.8+ (stdlib only), git, `codex` and `agy` CLIs logged in.
@@ -45,6 +48,7 @@ Self-test: `python3 ~/.claude/skills/teamwork/tests/test_scripts.py`
 | `scripts/` | `codex_worker.py`, `agy_worker.py`, `worktree.py`, `seal.py` |
 | `teamwork-critique/` | `/teamwork-critique` skill and its prompt |
 | `teamwork-debug/` | `/teamwork-debug` skill, scan/verify prompts, `partition.py`, `check_findings.py` |
+| `teamwork-tbm/` | `/teamwork-tbm` skill and `usage.py` |
 | `tests/` | unit tests with fake CLIs |
 
 ## Why it is built this way
@@ -92,6 +96,10 @@ The design came out of a literature and practitioner survey (December 2026) plus
 - Every frontier agent raised more false alarms than real catches on user-reported bugs (precision 30–46%) ([breken](https://breken.ai/benchmark)); only 57–63% of one run's findings recur in another (PROBE) — hence quote checks, a coverage check, and a reproduction that the main Claude re-runs.
 - Whether a second model family beats a fresh look by the same model is unproven (a practitioner log favours mixing, a preregistered comparison found no difference), so the skill uses both: other families and a fresh Claude sub-agent.
 - In our first run (16 source files, 2 sections) the scanners raised 47 findings, all with real quotes; merged into 26 candidates, reproduction gave 8 confirmed, 1 plausible and 17 rejected (mostly "real but unreachable" edge cases), and all 8 re-ran identically in the main session. The confirmed ones were harness and reproducibility bugs (a one-seed benchmark crash, RNG generator not pinned, path left modified, a sampling stride aliasing), not wrong results in the core method. Sol contributed all 8, the Claude sub-agent 3, Astra 2 (one section only), Neon 1. That run also exposed and fixed two tool bugs: non-ASCII file names were silently skipped, and documents were scanned as code.
+
+### Usage check reads what each tool already exposes
+- Codex has no usage command, but every request writes its plan's 5-hour and weekly `rate_limits` into the local session log; `usage.py` reads the newest one and shows how old it is. Antigravity answers `/usage` locally in print mode with zero tokens. Claude's plan limits come from the desktop app's usage tool (headless `claude -p /usage` only reports session cost).
+- Provider APIs expose spend to admin keys at most, not a remaining prepaid balance, so for API keys the skill names the variable and links the billing console instead of guessing an amount.
 
 ### Other choices
 - **Python standard library only**, so the same scripts run on Windows, macOS and Linux.

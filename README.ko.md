@@ -5,7 +5,7 @@
 
 # teamwork — Claude Code 스킬
 
-스킬은 세 개입니다.
+스킬은 네 개입니다.
 
 - **`/teamwork`**: Claude가 지휘하고 판정합니다. **Codex CLI**(GPT Sol / Astra)가 구현과 최적화를 맡고, **Antigravity CLI**(`agy`, Gemini Neon)가 읽기 전용 독립 리뷰와 참조 구현을 맡습니다. "완료" 판정은 언제나 Claude가 직접 실행한 검증 명령으로만 합니다. 모드는 셋입니다.
   - **review**: 다른 계열 모델이 교차 리뷰하고, 지적마다 반박 라운드를 거칩니다.
@@ -18,6 +18,10 @@
   3. 인용한 코드가 실제 파일에 없는 지적은 스크립트가 버립니다.
   4. Claude 하위 에이전트가 프로젝트 밖 임시 복사본에서 남은 후보마다 재현을 시도합니다.
   5. 메인 Claude가 재현을 직접 다시 실행해서 결과가 같을 때만 버그로 확정합니다.
+- **`/teamwork-tbm`**: 작업을 시작하기 전에 사용량이 얼마나 남았는지 확인합니다. Claude, Codex, Antigravity의 5시간·주간 남은 양과 리셋 시각을 보여주고, 설정된 API 키 변수 이름도 알려줍니다. Codex 새로고침을 요청하지 않는 한 모델은 부르지 않습니다.
+  - Claude: 데스크톱 앱의 사용량 조회 기능으로 읽습니다.
+  - Codex: 로컬 세션 기록의 가장 최근 rate-limit 정보를 읽고, 그 정보가 몇 분 전 것인지 함께 표시합니다.
+  - Antigravity: `agy -p /usage`로 읽습니다. 모델 토큰을 쓰지 않습니다.
 
 공용 규칙은 선택 사항입니다. `AGENTS.md` 하나를 두면 Codex와 `agy`는 그대로 읽고, Claude는 `CLAUDE.md`의 `@AGENTS.md`로 읽습니다. 이 파일은 사용자가 승인했을 때만 만듭니다.
 
@@ -29,6 +33,7 @@ macOS / Linux:
 git clone https://github.com/slihump/teamwork-skill ~/.claude/skills/teamwork
 ln -s ~/.claude/skills/teamwork/teamwork-critique ~/.claude/skills/teamwork-critique
 ln -s ~/.claude/skills/teamwork/teamwork-debug ~/.claude/skills/teamwork-debug
+ln -s ~/.claude/skills/teamwork/teamwork-tbm ~/.claude/skills/teamwork-tbm
 ```
 
 Windows (PowerShell):
@@ -37,6 +42,7 @@ Windows (PowerShell):
 git clone https://github.com/slihump/teamwork-skill "$HOME\.claude\skills\teamwork"
 New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-critique" -Target "$HOME\.claude\skills\teamwork\teamwork-critique"
 New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-debug" -Target "$HOME\.claude\skills\teamwork\teamwork-debug"
+New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-tbm" -Target "$HOME\.claude\skills\teamwork\teamwork-tbm"
 ```
 
 필요한 것: Python 3.8 이상(표준 라이브러리만 사용), git, 로그인된 `codex`와 `agy` CLI.
@@ -53,6 +59,7 @@ New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-debug" -Target 
 | `scripts/` | `codex_worker.py`, `agy_worker.py`, `worktree.py`, `seal.py` |
 | `teamwork-critique/` | `/teamwork-critique` 스킬과 비평 프롬프트 |
 | `teamwork-debug/` | `/teamwork-debug` 스킬, 스캔·검증 프롬프트, `partition.py`, `check_findings.py` |
+| `teamwork-tbm/` | `/teamwork-tbm` 스킬과 `usage.py` |
 | `tests/` | 가짜 CLI를 쓰는 단위 테스트 |
 
 ## 왜 이런 구조인가
@@ -114,6 +121,12 @@ New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-debug" -Target 
   - **함께 고친 도구 버그 2개:**
     - 파일 이름에 영문이 아닌 글자가 있으면 조용히 빠졌습니다.
     - 문서 파일까지 코드처럼 훑었습니다.
+
+### 사용량 확인은 각 도구가 이미 내놓는 정보를 읽는다
+- **Codex:** 사용량을 보여주는 명령은 없지만, 요청할 때마다 요금제의 5시간·주간 `rate_limits`를 로컬 세션 기록에 남깁니다. `usage.py`는 그중 가장 최근 것을 읽고, 그 정보가 몇 분 전 것인지 함께 표시합니다.
+- **Antigravity:** print 모드에서 `/usage`를 보내면 모델을 부르지 않고 토큰 0으로 바로 답합니다.
+- **Claude:** 요금제 한도는 데스크톱 앱의 사용량 조회 기능으로 읽습니다. 헤드리스 `claude -p /usage`는 현재 세션 비용만 보여주고 요금제 한도는 보여주지 않습니다.
+- **API 키:** 회사 API로 볼 수 있는 건 기껏해야 관리자 키로 조회하는 사용 금액이고, 선불 잔액은 볼 수 없습니다. 그래서 API 키를 쓸 때는 금액을 추측하지 않고, 어떤 키 변수가 설정됐는지와 결제 콘솔 링크만 알려줍니다.
 
 ### 그 밖의 선택
 - **Python 표준 라이브러리만 씁니다.** 같은 스크립트가 Windows, macOS, Linux에서 그대로 돕니다.
