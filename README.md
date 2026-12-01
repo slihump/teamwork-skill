@@ -25,3 +25,7 @@ Use in Claude Code: `/teamwork`, or ask for a Codex/Gemini second opinion, cross
 | `templates/` | delegation brief, per-project `config.json` |
 | `scripts/` | `codex_worker.py`, `agy_worker.py`, `worktree.py`, `seal.py` |
 | `tests/` | unit tests with fake CLIs |
+
+## License
+
+[MIT](LICENSE)
