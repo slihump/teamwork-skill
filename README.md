@@ -4,6 +4,8 @@ Claude orchestrates and judges; **Codex CLI** (GPT Sol / Astra) implements and o
 
 Modes: **review** (cross-model review with rebuttal round), **build** (spec → implementation + blind independent version + verification ladder), **hillclimb** (sealed eval, main + moonshot workers, hold-out check).
 
+Before any implementation, a **plan gate** has Gemini critique `PLAN.md` / `spec.md` blind (fixed table: quote, kind, severity, fix, how to check); Claude applies, rejects or asks about each row, and blockers stop the build. Project rules shared by all three models live in one `AGENTS.md` (Codex and `agy` read it natively; Claude via `@AGENTS.md` in `CLAUDE.md`).
+
 ## Install
 
 ```sh

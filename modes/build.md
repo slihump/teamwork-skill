@@ -20,9 +20,10 @@ If the project has no tests for a needed layer, Claude writes them first in the 
 ## Steps
 
 1. **Spec.** If interfaces, equations, units, or edge cases are missing, Claude fills them in and gets the user's OK. Give every function the ladder tests its own file and signature (tests must call the implementation, not re-implement it). Write the eval (which layers, which data, pass conditions) before any worker starts. If the spec changes mid-build, send the change with `resume` (Codex) and `--continue` (Neon, same task) and copy the new spec into the worktree.
-2. **Implement.** `worktree.py add --mode build --job sol1`, then Sol (medium) implements in that worktree from the brief. Hard derivations or algorithms: Astra (high) as a separate job.
-3. **Independent version, in parallel.** Neon (medium) gets **only the spec** (copy it into a temp folder and `--include` that copy, never the implementation). It returns its reference implementation or derivation as text in its answer; Claude saves it under the project's test folder.
-4. **Cross-check.** Claude runs both on identical inputs and compares element-wise. On a mismatch, decide who is wrong with small hand-checkable cases or numerical differentiation; send the disagreement back to the author with `resume`.
-5. **Ladder.** Claude runs the full ladder. Everything must pass before the user reviews.
-6. **Merge** the worktree branch into the main folder with the user's OK; `worktree.py remove`.
-7. Append to `.model-team/log.md`.
+2. **Plan gate.** Run the plan gate in SKILL.md on the spec. No implementer starts while a blocker is open.
+3. **Implement.** `worktree.py add --mode build --job sol1`, then Sol (medium) implements in that worktree from the brief. Hard derivations or algorithms: Astra (high) as a separate job.
+4. **Independent version, in parallel.** Neon (medium) gets **only the spec** and AGENTS.md (copy them into a temp folder and `--include` the copies, never the implementation). It returns its reference implementation or derivation as text in its answer; Claude saves it under the project's test folder.
+5. **Cross-check.** Claude runs both on identical inputs and compares element-wise. On a mismatch, decide who is wrong with small hand-checkable cases or numerical differentiation; send the disagreement back to the author with `resume`.
+6. **Ladder.** Claude runs the full ladder. Everything must pass before the user reviews.
+7. **Merge** the worktree branch into the main folder with the user's OK; `worktree.py remove`.
+8. Append to `.model-team/log.md`.

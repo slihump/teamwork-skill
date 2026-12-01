@@ -4,6 +4,7 @@ Repeated submissions raise cheating rates, so the scorer is sealed and the hold-
 
 ## Before the loop (no worker quota)
 
+0. **Plan gate.** If a plan or spec for this optimisation exists, run the plan gate in SKILL.md first (the eval red-team below covers the scorer; the plan gate covers the goal and approach).
 1. **Scores as JSON.** `config.metric.score_command` must print one JSON object with the primary metric, every constraint name, and `per_case` (the primary for each seed/case). It must accept a seed/case selection. If it does not, Claude adapts it now (with the user's OK), before sealing.
 2. **Determinism.** Run the scorer twice; every key except timing must be identical, or fix the eval first. Timing keys: use the median of 3 runs.
 3. **Headroom.** Standard error = std(`per_case`)/sqrt(n). Ask the user for a target if they gave none ("shorter" → aim for at least 2 × the standard error). If the best realistic gain is below that, stop and use one model.

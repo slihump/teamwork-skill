@@ -42,10 +42,21 @@ Rules
 1. Read the project's spec and rule files (AGENTS.md, Agent.md, CLAUDE.md, README). Draft `<project>/.model-team/config.json` from `templates/config.json`; show it to the user and get OK. Project-specific facts live only there, never in this skill.
    - No spec? Write a short one at `.model-team/spec.md` (goal, interfaces, pass conditions) and get OK; `config.spec` points to it.
    - `verify` lists only the ladder layers this project needs (a single `"policy": "<test command>"` is fine).
-2. If the project rules forbid adding files, ask before creating `.model-team/` or test folders.
+   - **Shared rules for all three models:** stable project rules (forbidden actions, intended behaviour, protected files, verify commands) live in `<project>/AGENTS.md`. Codex reads it automatically in a worktree; `agy` reads an `AGENTS.md` in its workspace, so always pass it with `--include`; Claude reads it through a `CLAUDE.md` containing the line `@AGENTS.md` (create that one-line file if there is no CLAUDE.md, or add the line). If the project already has a rules file under another name, merge into it or point `config.rules` at it instead of creating a second one. What to build this time goes in the spec, not in AGENTS.md.
+2. If the project rules forbid adding files, ask before creating `.model-team/`, `AGENTS.md`, or test folders.
 3. For build/hillclimb isolation: `python scripts/worktree.py ensure --project <dir>`. It reuses an existing repo (with or without a remote) and only initialises one if missing; the skill itself never adds a remote or pushes.
 4. Uncommitted changes: worktrees start from a commit, so workers would not see them. In a repo with a remote, ask the user to commit or stash first (`worktree.py add` refuses otherwise). In a local-only repo, `add` commits a `model-team: snapshot` automatically.
 5. Whenever the user mentions Gemini, Neon or agy, tell them up front: Neon contributes reviews, red-teaming and independent reference versions, never edits.
+
+## Plan gate (before any implementation)
+
+Runs at the start of build and hillclimb whenever a plan or spec exists: `config.spec`, `PLAN.md`, `spec.md`, or `docs/superpowers/plans/*.md`.
+
+1. **Skip** if the change is small, or if `git hash-object <plan>` equals the hash recorded on the last plan-gate line of `.model-team/log.md` (already critiqued, unchanged).
+2. **Critique.** Copy `templates/plan-critique.md` to a temp prompt file, replace `<PLAN FILE>` with the plan's file name, and run `agy_worker.py --job plan-critique --effort high --prompt-file <it> --include <plan> <project>/AGENTS.md <files the plan names>`. New conversation, one call. Do not include Claude's reasoning or earlier drafts.
+3. **Triage** every row: *apply* (edit the plan), *reject* (one-line reason), or *ask the user* (only rows that change what gets built). Append a "Review log" table (row #, decision, reason) to the end of the plan.
+4. **Gate.** No worker is dispatched while a blocker row is unresolved. If any blocker was applied, critique the revised plan once more in a new conversation (at most 2 rounds).
+5. Log: `plan-gate | <plan path> | <git hash-object> | blockers/major/minor | applied/rejected/asked`.
 
 ## Scripts (Python 3 stdlib)
 

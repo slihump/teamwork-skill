@@ -180,7 +180,7 @@ class Docs(unittest.TestCase):
 
     def texts(self):
         for f in self.SKILL.rglob("*"):
-            if f.is_file() and "tests" not in f.parts and "__pycache__" not in f.parts:
+            if f.is_file() and not {"tests", "__pycache__", ".git"} & set(f.parts):
                 yield f, f.read_text(encoding="utf-8")
 
     def test_no_project_or_domain_terms(self):
@@ -198,6 +198,19 @@ class Docs(unittest.TestCase):
         cfg = json.loads((self.SKILL / "templates" / "config.json").read_text(encoding="utf-8"))
         for key in ("spec", "rules", "verify", "protected", "editable", "expected", "metric", "holdout"):
             self.assertIn(key, cfg)
+        for name in set(re.findall(r"templates/([\w-]+\.\w+)", skill)):
+            self.assertTrue((self.SKILL / "templates" / name).exists(), name)
+
+    def test_plan_critique_template_contract(self):
+        t = (self.SKILL / "templates" / "plan-critique.md").read_text(encoding="utf-8")
+        self.assertIn("<PLAN FILE>", t)  # SKILL.md tells Claude to replace this placeholder
+        self.assertIn("| # | Quote (one line copied from the plan) | Kind | Severity | Fix (one line) | How to check |", t)
+        for word in ("missing", "contradiction", "unverifiable", "gameable", "risk", "over-scope", "blocker"):
+            self.assertIn(word, t)
+        skill = (self.SKILL / "SKILL.md").read_text(encoding="utf-8")
+        for mode in ("build.md", "hillclimb.md"):
+            self.assertIn("plan gate", (self.SKILL / "modes" / mode).read_text(encoding="utf-8").lower())
+        self.assertIn("@AGENTS.md", skill)
 
 
 if __name__ == "__main__":

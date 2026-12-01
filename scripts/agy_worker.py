@@ -15,7 +15,7 @@ from pathlib import Path
 
 import _common as c
 
-TIMEOUT = {"low": 120, "medium": 180, "high": 360}
+TIMEOUT = {"low": 120, "medium": 240, "high": 600}  # a high-effort plan critique took 311 s
 HEADER = ("READ-ONLY TASK. Do not create, edit, or delete files. Do not run Codex, Claude, "
           "or any other agent. Do not delegate. Files you need are in this folder.\n\n")
 
