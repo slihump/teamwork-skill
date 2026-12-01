@@ -5,13 +5,19 @@
 
 # teamwork — Claude Code 스킬
 
-스킬은 두 개입니다.
+스킬은 세 개입니다.
 
 - **`/teamwork`**: Claude가 지휘하고 판정합니다. **Codex CLI**(GPT Sol / Astra)가 구현과 최적화를 맡고, **Antigravity CLI**(`agy`, Gemini Neon)가 읽기 전용 독립 리뷰와 참조 구현을 맡습니다. "완료" 판정은 언제나 Claude가 직접 실행한 검증 명령으로만 합니다. 모드는 셋입니다.
   - **review**: 다른 계열 모델이 교차 리뷰하고, 지적마다 반박 라운드를 거칩니다.
   - **build**: 사양서에서 구현하고, 블라인드 독립 구현과 대조한 뒤, 검증 사다리를 통과시킵니다.
   - **hillclimb**: 평가를 봉인하고, main 워커와 moonshot 워커를 돌린 뒤, holdout으로 확인합니다.
 - **`/teamwork-critique`**: 읽기 전용입니다. Gemini가 `PLAN.md` / `spec.md`를 블라인드로 비평하고, Claude가 줄마다 자기 판단을 덧붙입니다. 비평 표의 칸은 원문 인용, 종류, 심각도, 수정안, 확인 방법으로 고정입니다. 파일은 하나도 바꾸지 않고, `/teamwork`가 이 스킬을 알아서 실행하는 일도 없습니다.
+- **`/teamwork-debug`**: 기존 프로젝트나 폴더에서 버그를 찾습니다. 읽기 전용이고 프로젝트는 절대 수정하지 않습니다. 진행 순서는 이렇습니다.
+  1. 코드를 섹션으로 나눕니다.
+  2. 섹션마다 Sol, Neon, 새로 띄운 Claude 하위 에이전트가 서로 모르게 따로 훑습니다. 위험한 섹션에는 Astra도 붙습니다.
+  3. 인용한 코드가 실제 파일에 없는 지적은 스크립트가 버립니다.
+  4. Claude 하위 에이전트가 프로젝트 밖 임시 복사본에서 남은 후보마다 재현을 시도합니다.
+  5. 메인 Claude가 재현을 직접 다시 실행해서 결과가 같을 때만 버그로 확정합니다.
 
 공용 규칙은 선택 사항입니다. `AGENTS.md` 하나를 두면 Codex와 `agy`는 그대로 읽고, Claude는 `CLAUDE.md`의 `@AGENTS.md`로 읽습니다. 이 파일은 사용자가 승인했을 때만 만듭니다.
 
@@ -22,6 +28,7 @@ macOS / Linux:
 ```sh
 git clone https://github.com/slihump/teamwork-skill ~/.claude/skills/teamwork
 ln -s ~/.claude/skills/teamwork/teamwork-critique ~/.claude/skills/teamwork-critique
+ln -s ~/.claude/skills/teamwork/teamwork-debug ~/.claude/skills/teamwork-debug
 ```
 
 Windows (PowerShell):
@@ -29,6 +36,7 @@ Windows (PowerShell):
 ```powershell
 git clone https://github.com/slihump/teamwork-skill "$HOME\.claude\skills\teamwork"
 New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-critique" -Target "$HOME\.claude\skills\teamwork\teamwork-critique"
+New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-debug" -Target "$HOME\.claude\skills\teamwork\teamwork-debug"
 ```
 
 필요한 것: Python 3.8 이상(표준 라이브러리만 사용), git, 로그인된 `codex`와 `agy` CLI.
@@ -44,6 +52,7 @@ New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-critique" -Targ
 | `templates/` | 위임 지시서, 프로젝트별 `config.json` 견본 |
 | `scripts/` | `codex_worker.py`, `agy_worker.py`, `worktree.py`, `seal.py` |
 | `teamwork-critique/` | `/teamwork-critique` 스킬과 비평 프롬프트 |
+| `teamwork-debug/` | `/teamwork-debug` 스킬, 스캔·검증 프롬프트, `partition.py`, `check_findings.py` |
 | `tests/` | 가짜 CLI를 쓰는 단위 테스트 |
 
 ## 왜 이런 구조인가
@@ -85,6 +94,26 @@ New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-critique" -Targ
 ### 계획 비평은 별도의 읽기 전용 스킬로 둔다
 - 비평은 코드를 쓰기 전에 할 때 가장 값어치가 있습니다. 하지만 그 과정에서 진행 중인 프로젝트를 건드려서는 안 됩니다. 그래서 `/teamwork-critique`는 보고만 하고, 수정은 나중에 요청이 있을 때만 합니다.
 - 시험 실행에서 정해진 표 형식으로 답했고, 사양서와 코드가 실제로 어긋난 곳을 찾아냈습니다. high로 311초가 걸려서 타임아웃은 600초로 잡았습니다.
+
+### 버그 찾기는 코드를 나누고, 여러 스캐너를 쓰고, 재현된 것만 믿는다
+- 버그를 찾아 고치는 벤치마크가 있습니다. TypeScript 저장소 2개에 버그 105개를 심어 두고, 모델이 만든 diff로 채점합니다. 결과는 GPT-6.2 Astra 62.7, Gemini 4 Neon 61.0으로 이 둘이 앞섰고, Sol은 약 $7로 54.7을 냈습니다. Opus 5.5는 저장소 전체를 혼자 찾아 고치는 데서는 점수가 더 낮았습니다([Bug Hunt Bench](https://github.com/phuryn/bug-hunt-bench)).
+- 반대로 커밋 단위처럼 범위를 좁혀 탐지하는 평가에서는 Sol과 Astra의 정밀도가 약 90%였고, Opus는 가장 정확했지만 비용이 훨씬 컸습니다([MacroscopeBench](https://macroscope.com/benchmark)).
+- 그래서 역할을 이렇게 나눴습니다. 모든 섹션에 Sol과 Neon을 붙이고, 위험한 섹션에만 Astra를 더하고, 섹션마다 새로 띄운 Claude가 한 번 더 봅니다.
+- 에이전트에게 저장소 전체를 한 번에 점검하게 하면 재현율이 1% 미만이었습니다. 약 60k 토큰 단위로 나누고 공용 맥락 문서를 주자 재현율이 약 10배로 올랐습니다([PROBE, arXiv 2610.35987](https://arxiv.org/abs/2610.35987)). 그래서 `partition.py`와 맥락 파일을 씁니다.
+- 사용자가 실제로 신고한 버그로 평가했더니, 모든 최신 에이전트가 진짜 버그보다 가짜 경보를 더 많이 냈습니다(정밀도 30~46%, [breken](https://breken.ai/benchmark)). 같은 모델을 다시 돌려도 지적의 57~63%만 다시 나왔습니다(PROBE). 그래서 세 단계로 거릅니다.
+  1. 인용한 코드가 실제로 있는지 검사합니다.
+  2. 모든 파일을 실제로 읽었는지 검사합니다.
+  3. 재현 스크립트를 메인 Claude가 직접 다시 돌려 확인합니다.
+- "다른 계열 모델"이 "같은 모델을 새로 한 번 더 돌리는 것"보다 나은지는 아직 증명되지 않았습니다. 실무 기록은 섞는 쪽이 낫다고 했지만, 사전 등록한 비교 실험에서는 차이가 없었습니다. 그래서 두 방법을 다 씁니다. 다른 계열 모델도 붙이고, 새로 띄운 Claude 하위 에이전트도 붙입니다.
+- 첫 실제 실행은 MATLAB 파일 16개를 2개 섹션으로 나눠 진행했습니다.
+  - **스캔:** 스캐너들이 지적 47개를 냈고, 모두 실제로 존재하는 코드를 인용했습니다.
+  - **재현:** 중복을 합쳐 후보 26개로 만든 뒤 재현해 보니 확인됨 8개, 그럴듯함 1개, 기각 17개였습니다. 기각된 것은 대부분 "실제로 일어나긴 하지만 실사용에서는 도달할 수 없는" 경계 사례였습니다.
+  - **재확인:** 확인된 8개는 메인 세션에서 다시 돌려도 모두 같은 결과가 나왔습니다.
+  - **확인된 버그의 성격:** 핵심 방법이 틀린 값을 내는 버그는 없었습니다. 전부 평가 도구나 재현성 쪽 버그였습니다. 시드를 하나만 주면 벤치마크가 멈춤, 난수 생성기 종류를 고정하지 않음, 경로를 원래대로 되돌리지 않음, 표본 추출 간격이 창 간격과 겹침.
+  - **모델별 기여:** Sol이 8개 모두를 찾았고, Claude 하위 에이전트 3개, Astra 2개(한 섹션만 담당), Neon 1개였습니다.
+  - **함께 고친 도구 버그 2개:**
+    - 파일 이름에 영문이 아닌 글자가 있으면 조용히 빠졌습니다.
+    - 문서 파일까지 코드처럼 훑었습니다.
 
 ### 그 밖의 선택
 - **Python 표준 라이브러리만 씁니다.** 같은 스크립트가 Windows, macOS, Linux에서 그대로 돕니다.

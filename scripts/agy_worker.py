@@ -26,6 +26,7 @@ def main(argv=None):
     p.add_argument("--effort", choices=list(TIMEOUT), default="medium")
     p.add_argument("--prompt-file", required=True)
     p.add_argument("--include", nargs="*", default=[])
+    p.add_argument("--include-root", help="keep each --include path relative to this folder instead of flattening to its name")
     p.add_argument("--continue", dest="cont", action="store_true")
     p.add_argument("--agy-exe")
     a = p.parse_args(argv)
@@ -35,8 +36,14 @@ def main(argv=None):
     if ws.exists():
         shutil.rmtree(ws)
     ws.mkdir(parents=True)
+    root = Path(a.include_root).resolve() if a.include_root else None
     for src in map(Path, a.include):
         dst = ws / src.name
+        if root:  # relative paths are taken from root; files under root keep their relative path
+            src = src if src.is_absolute() else root / src
+            if root in src.resolve().parents:
+                dst = ws / src.resolve().relative_to(root)
+        dst.parent.mkdir(parents=True, exist_ok=True)
         (shutil.copytree if src.is_dir() else shutil.copy2)(src, dst)
     prompt = ws / "PROMPT.md"
     prompt.write_text(HEADER + Path(a.prompt_file).read_text(encoding="utf-8"), encoding="utf-8")

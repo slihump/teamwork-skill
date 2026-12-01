@@ -12,7 +12,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
+sys.path.insert(0, str(HERE.parent / "teamwork-debug" / "scripts"))
 import agy_worker, codex_worker, seal, worktree  # noqa: E402
+import partition, check_findings  # noqa: E402
 import _common  # noqa: E402
 
 FAKE_AGY = str(HERE / "fake_agy.py")
@@ -72,6 +74,22 @@ class AgyWorker(Base):
         for mode in ("empty", "fail", "notjson"):
             code, out = self.run_mode(mode)
             self.assertEqual(code, 1, f"{mode}: {out}")
+
+    def test_include_root_keeps_relative_paths(self):
+        (self.proj / "sub").mkdir()
+        (self.proj / "sub" / "a.m").write_text("other a", encoding="utf-8")  # same name as harness/a.m
+        os.environ["FAKE_AGY_MODE"] = "ok"
+        pf = self.tmp / "p.md"
+        pf.write_text("q", encoding="utf-8")
+        ctx = self.tmp / "context.md"  # outside the project: lands by name
+        ctx.write_text("ctx", encoding="utf-8")
+        code, out = call(agy_worker.main, "--job", "t-agy-root", "--prompt-file", str(pf), "--agy-exe", FAKE_AGY,
+                         "--include-root", str(self.proj), "--include", "harness/a.m", str(self.proj / "sub" / "a.m"), str(ctx))
+        self.assertEqual(code, 0, out)
+        ws = Path(_common.read_json(_common.state_paths("t-agy-root")["state.json"])["workspace"])
+        self.assertEqual((ws / "harness" / "a.m").read_text(encoding="utf-8"), "a")
+        self.assertEqual((ws / "sub" / "a.m").read_text(encoding="utf-8"), "other a")
+        self.assertEqual((ws / "context.md").read_text(encoding="utf-8"), "ctx")
 
     def test_continue_passes_saved_conversation(self):
         self.run_mode("ok")
@@ -175,6 +193,88 @@ class Worktree(Base):
         self.assertEqual(git(self.proj, "remote").split(), ["origin"])
 
 
+class Partition(Base):
+    def test_sections_skip_and_scope(self):
+        (self.proj / "src").mkdir()
+        for i in range(4):
+            (self.proj / "src" / f"m{i}.py").write_text("x = 1\n" * 200, encoding="utf-8")  # ~300 tokens each
+        (self.proj / "node_modules").mkdir()
+        (self.proj / "node_modules" / "dep.js").write_text("var a;", encoding="utf-8")
+        (self.proj / "img.png").write_bytes(b"\x89PNG\0\0")
+        (self.proj / "blob.dat").write_bytes(b"abc\0def")
+        out = self.tmp / "m.json"
+        code, txt = call(partition.main, "sections", "--project", str(self.proj), "--max-tokens", "700", "--out", str(out))
+        self.assertEqual(code, 0, txt)
+        m = json.loads(out.read_text(encoding="utf-8"))
+        files = [f for s in m["sections"] for f in s["files"]]
+        self.assertIn("src/m0.py", files)
+        self.assertNotIn("node_modules/dep.js", files)
+        self.assertEqual({s["file"] for s in m["skipped"]} >= {"img.png", "blob.dat"}, True)
+        self.assertGreaterEqual(len(m["sections"]), 2)
+        self.assertTrue(all(s["tokens"] <= 700 or len(s["files"]) == 1 for s in m["sections"]))
+        code, _ = call(partition.main, "sections", "--project", str(self.proj), "--paths", "harness", "--out", str(out))
+        self.assertEqual(sorted(f for s in json.loads(out.read_text(encoding="utf-8"))["sections"] for f in s["files"]),
+                         ["harness/a.m", "harness/b.m"])
+
+    def test_git_repo_with_non_ascii_names(self):
+        (self.proj / "필터 계산.py").write_text("x = 1\n", encoding="utf-8")
+        (self.proj / "notes.md").write_text("# notes\n", encoding="utf-8")
+        subprocess.run(["git", "init", "-q", str(self.proj)], check=True)
+        out = self.tmp / "m.json"
+        call(partition.main, "sections", "--project", str(self.proj), "--out", str(out))
+        m = json.loads(out.read_text(encoding="utf-8"))
+        files = [f for s in m["sections"] for f in s["files"]]
+        self.assertIn("필터 계산.py", files)
+        self.assertIn("harness/a.m", files)  # untracked files are included too
+        self.assertNotIn("notes.md", files)  # docs skipped by default ...
+        call(partition.main, "sections", "--project", str(self.proj), "--include-docs", "--out", str(out))
+        self.assertIn("notes.md", [f for s in json.loads(out.read_text(encoding="utf-8"))["sections"] for f in s["files"]])
+
+    def test_copy_refuses_inside_project_and_copies_outside(self):
+        code, _ = call(partition.main, "copy", "--project", str(self.proj), "--dest", str(self.proj / "copy"))
+        self.assertNotEqual(code, 0)
+        self.assertFalse((self.proj / "copy").exists())
+        dest = self.tmp / "repro copy"
+        self.assertEqual(call(partition.main, "copy", "--project", str(self.proj), "--dest", str(dest))[0], 0)
+        self.assertEqual((dest / "harness" / "a.m").read_text(encoding="utf-8"), "a")
+
+
+class CheckFindings(Base):
+    def setUp(self):
+        super().setUp()
+        (self.proj / "src").mkdir()
+        (self.proj / "src" / "calc.py").write_text(
+            "def mean(xs):\n    total = 0\n    for x in xs:\n        total += x\n    return total / len(xs)\n", encoding="utf-8")
+        self.man = self.tmp / "m.json"
+        self.man.write_text(json.dumps({"sections": [{"id": "S01", "files": ["src/calc.py", "main.m"]}]}), encoding="utf-8")
+
+    def report(self, name, findings, files_read=("src/calc.py", "main.m"), fenced=True):
+        body = json.dumps({"files_read": list(files_read), "findings": findings})
+        p = self.tmp / name
+        p.write_text(f"Here you go\n```json\n{body}\n```\n" if fenced else body, encoding="utf-8")
+        return str(p)
+
+    def test_quotes_lines_and_coverage(self):
+        good = {"file": "src/calc.py", "line_start": 5, "line_end": 5, "quote": "return total / len(xs)", "claim": "empty list"}
+        moved = {"file": "src/calc.py", "line_start": 1, "line_end": 1, "quote": "return  total / len(xs)", "claim": "same, wrong line"}
+        fake = {"file": "src/calc.py", "line_start": 2, "line_end": 2, "quote": "total = sum(xs) * 2", "claim": "invented"}
+        outside = {"file": "other.py", "line_start": 1, "line_end": 1, "quote": "x", "claim": "not in section"}
+        sol = self.report("sol.md", [good, fake, outside])
+        neon = self.report("neon.md", [moved], files_read=["src/calc.py"], fenced=False)
+        bad = self.tmp / "bad.md"
+        bad.write_text("I could not finish.", encoding="utf-8")
+        out = self.tmp / "S01.json"
+        code, txt = call(check_findings.main, "--project", str(self.proj), "--manifest", str(self.man), "--section", "S01",
+                         "--input", f"sol={sol}", f"neon={neon}", f"claude={bad}", "--out", str(out))
+        self.assertEqual(code, 1, txt)  # coverage gap and an unparseable source
+        r = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(f["claim"] for f in r["kept"]), ["empty list", "same, wrong line"])
+        self.assertEqual(next(f for f in r["kept"] if f["source"] == "neon")["line_start"], 5)
+        self.assertEqual({f["reason"] for f in r["dropped"]}, {"quote_not_found", "file_not_in_section"})
+        self.assertEqual(r["missing_coverage"]["neon"], ["main.m"])
+        self.assertEqual(r["unparseable_sources"], ["claude"])
+
+
 class Docs(unittest.TestCase):
     SKILL = HERE.parent
 
@@ -200,6 +300,26 @@ class Docs(unittest.TestCase):
             self.assertIn(key, cfg)
         for name in set(re.findall(r"templates/([\w-]+\.\w+)", skill)):
             self.assertTrue((self.SKILL / "templates" / name).exists(), name)
+
+    def test_debug_skill_contract(self):
+        d = self.SKILL / "teamwork-debug"
+        s = (d / "SKILL.md").read_text(encoding="utf-8")
+        self.assertTrue(s.startswith("---\nname: teamwork-debug\ndescription: "))
+        self.assertIn("Read-only", s)
+        for f in ("scan-prompt.md", "verify-prompt.md", "scripts/partition.py", "scripts/check_findings.py"):
+            self.assertIn(f, s)
+            self.assertTrue((d / f).exists(), f)
+        scan = (d / "scan-prompt.md").read_text(encoding="utf-8")
+        for ph in ("<CONTEXT FILE>", "<SECTION FILES>", '"files_read"', '"quote"', '"trigger"'):
+            self.assertIn(ph, scan)
+        ver = (d / "verify-prompt.md").read_text(encoding="utf-8")
+        for ph in ("<COPY DIR>", "<PROJECT DIR>", "<CANDIDATES FILE>", "<CONTEXT FILE>", "<OUTPUT FILE>", '"verdict"', '"command"'):
+            self.assertIn(ph, ver)
+        # every agy/codex flag the skill uses must exist in the scripts' argument parsers
+        for flag in ("--include-root", "--sandbox", "--tier", "--reasoning", "--effort"):
+            self.assertIn(flag, s)
+        for flag in ("--include-root",):
+            self.assertIn(flag, (self.SKILL / "scripts" / "agy_worker.py").read_text(encoding="utf-8"))
 
     def test_critique_is_a_separate_read_only_skill(self):
         crit = self.SKILL / "teamwork-critique"

@@ -5,10 +5,11 @@
 
 # teamwork — Claude Code skills
 
-Two skills:
+Three skills:
 
 - **`/teamwork`** — Claude orchestrates and judges; **Codex CLI** (GPT Sol / Astra) implements and optimises; **Antigravity CLI** (`agy`, Gemini Neon) gives independent read-only reviews and reference implementations. Every "done" is decided by verification commands Claude runs itself. Modes: **review** (cross-model review with rebuttal round), **build** (spec → implementation + blind independent version + verification ladder), **hillclimb** (sealed eval, main + moonshot workers, hold-out check).
 - **`/teamwork-critique`** — read-only. Gemini critiques a `PLAN.md` / `spec.md` blind (fixed table: quote, kind, severity, fix, how to check) and Claude adds its own verdict per row. It changes no files; `/teamwork` never runs it on its own.
+- **`/teamwork-debug`** — read-only bug hunt in an existing project or folder. The code is split into sections; per section Sol, Neon and a fresh Claude sub-agent scan independently (Astra joins on risky sections), a script discards findings whose quoted code is not in the file, a Claude sub-agent reproduces each candidate in a throwaway copy, and the main Claude re-runs every reproduction before calling a bug confirmed. It never edits the project.
 
 Optional shared rules: one `AGENTS.md` that Codex and `agy` read natively and Claude reads via `@AGENTS.md` in `CLAUDE.md` — created only with the user's OK.
 
@@ -19,6 +20,7 @@ macOS / Linux:
 ```sh
 git clone https://github.com/slihump/teamwork-skill ~/.claude/skills/teamwork
 ln -s ~/.claude/skills/teamwork/teamwork-critique ~/.claude/skills/teamwork-critique
+ln -s ~/.claude/skills/teamwork/teamwork-debug ~/.claude/skills/teamwork-debug
 ```
 
 Windows (PowerShell):
@@ -26,6 +28,7 @@ Windows (PowerShell):
 ```powershell
 git clone https://github.com/slihump/teamwork-skill "$HOME\.claude\skills\teamwork"
 New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-critique" -Target "$HOME\.claude\skills\teamwork\teamwork-critique"
+New-Item -ItemType Junction -Path "$HOME\.claude\skills\teamwork-debug" -Target "$HOME\.claude\skills\teamwork\teamwork-debug"
 ```
 
 Requirements: Python 3.8+ (stdlib only), git, `codex` and `agy` CLIs logged in.
@@ -41,6 +44,7 @@ Self-test: `python3 ~/.claude/skills/teamwork/tests/test_scripts.py`
 | `templates/` | delegation brief, per-project `config.json` |
 | `scripts/` | `codex_worker.py`, `agy_worker.py`, `worktree.py`, `seal.py` |
 | `teamwork-critique/` | `/teamwork-critique` skill and its prompt |
+| `teamwork-debug/` | `/teamwork-debug` skill, scan/verify prompts, `partition.py`, `check_findings.py` |
 | `tests/` | unit tests with fake CLIs |
 
 ## Why it is built this way
@@ -81,6 +85,13 @@ The design came out of a literature and practitioner survey (December 2026) plus
 
 ### Plan critique is a separate, read-only skill
 - A critique is valuable before any code exists, but it must never change an existing project as a side effect. `/teamwork-critique` only reports; edits happen later and only on request. In a test run it returned the fixed table and found a real spec/code mismatch; at high effort it took 311 s, so the timeout is 600 s.
+
+### Bug hunting splits the code, uses several scanners, and believes only reproductions
+- On a find-and-fix bug benchmark (105 bugs in two TypeScript repos, graded by diff), GPT-6.2 Astra (62.7) and Gemini 4 Neon (61.0) led, Sol reached 54.7 at about $7, and Opus 5.5 scored lower on autonomous whole-repo fixing ([Bug Hunt Bench](https://github.com/phuryn/bug-hunt-bench)). On narrow, commit-level detection Sol and Astra had about 90% precision and Opus was most accurate at much higher cost ([MacroscopeBench](https://macroscope.com/benchmark)) — hence Sol/Neon on every section, Astra on risky ones, and a fresh Claude pass per section.
+- Asking an agent to audit a whole repo at once reached under 1% recall; splitting it into ~60k-token passes with a shared context document raised recall about tenfold ([PROBE, arXiv 2610.35987](https://arxiv.org/abs/2610.35987)) — hence `partition.py` and the context file.
+- Every frontier agent raised more false alarms than real catches on user-reported bugs (precision 30–46%) ([breken](https://breken.ai/benchmark)); only 57–63% of one run's findings recur in another (PROBE) — hence quote checks, a coverage check, and a reproduction that the main Claude re-runs.
+- Whether a second model family beats a fresh look by the same model is unproven (a practitioner log favours mixing, a preregistered comparison found no difference), so the skill uses both: other families and a fresh Claude sub-agent.
+- In our first run (16 MATLAB files, 2 sections) the scanners raised 47 findings, all with real quotes; merged into 26 candidates, reproduction gave 8 confirmed, 1 plausible and 17 rejected (mostly "real but unreachable" edge cases), and all 8 re-ran identically in the main session. The confirmed ones were harness and reproducibility bugs (a one-seed benchmark crash, RNG generator not pinned, path left modified, a sampling stride aliasing), not wrong results in the core method. Sol contributed all 8, the Claude sub-agent 3, Astra 2 (one section only), Neon 1. That run also exposed and fixed two tool bugs: non-ASCII file names were silently skipped, and documents were scanned as code.
 
 ### Other choices
 - **Python standard library only**, so the same scripts run on Windows, macOS and Linux.
