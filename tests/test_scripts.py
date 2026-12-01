@@ -201,16 +201,24 @@ class Docs(unittest.TestCase):
         for name in set(re.findall(r"templates/([\w-]+\.\w+)", skill)):
             self.assertTrue((self.SKILL / "templates" / name).exists(), name)
 
-    def test_plan_critique_template_contract(self):
-        t = (self.SKILL / "templates" / "plan-critique.md").read_text(encoding="utf-8")
-        self.assertIn("<PLAN FILE>", t)  # SKILL.md tells Claude to replace this placeholder
+    def test_critique_is_a_separate_read_only_skill(self):
+        crit = self.SKILL / "teamwork-critique"
+        t = (crit / "critique-prompt.md").read_text(encoding="utf-8")
+        self.assertIn("<PLAN FILE>", t)  # the critique SKILL.md tells Claude to replace this placeholder
         self.assertIn("| # | Quote (one line copied from the plan) | Kind | Severity | Fix (one line) | How to check |", t)
         for word in ("missing", "contradiction", "unverifiable", "gameable", "risk", "over-scope", "blocker"):
             self.assertIn(word, t)
+        cs = (crit / "SKILL.md").read_text(encoding="utf-8")
+        self.assertTrue(cs.startswith("---\nname: teamwork-critique\ndescription: "))
+        self.assertIn("critique-prompt.md", cs)
+        self.assertIn("Read-only", cs)
+        self.assertIn("agy_worker.py", cs)
+        # teamwork itself must never run the critique automatically
+        for f in ("SKILL.md", "modes/build.md", "modes/hillclimb.md", "modes/review.md"):
+            self.assertNotIn("plan gate", (self.SKILL / f).read_text(encoding="utf-8").lower(), f)
         skill = (self.SKILL / "SKILL.md").read_text(encoding="utf-8")
-        for mode in ("build.md", "hillclimb.md"):
-            self.assertIn("plan gate", (self.SKILL / "modes" / mode).read_text(encoding="utf-8").lower())
-        self.assertIn("@AGENTS.md", skill)
+        self.assertIn("/teamwork-critique", skill)
+        self.assertIn("only after the user says yes", skill)  # AGENTS.md / CLAUDE.md need approval
 
 
 if __name__ == "__main__":
